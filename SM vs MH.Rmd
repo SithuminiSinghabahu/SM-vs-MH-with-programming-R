@@ -1,0 +1,533 @@
+---
+title: "R assignment 2"
+output: html_document
+date: "2026-05-12"
+---
+
+```{r}
+             #Social Media and Mental Health - shiny Dashboard
+            #Assignment 2 - Fundamentals of programming with R [LB1124]
+
+#Using this package
+library(shiny)
+library(shinydashboard)
+library(ggplot2)
+library(dplyr)
+library(plotly)
+library(DT)
+library(stringr)
+library(tidyverse)
+
+
+#Load and clean data
+raw <- read.csv("C:/Users/MCS/Downloads/smmh (2).csv", stringsAsFactors = FALSE)
+
+#Rename columns for easily to understand 
+colnames(raw) <- c (
+  "Timestamp", "Age", "Gender", "Relationship", "Occupation", "Organization", "Uses_SM", "Platfroms", "SMTime", "Q9", "Q10", "Q11", "Q12", "Q13", "Q14", "Q15", "Q16", "Q17", "Q18", "Q19", "Q20")
+
+raw <- raw %>%
+  mutate(
+    Gender = case_when(
+      str_to_lower(str_trim(Gender)) == "male" ~ "Male", 
+      str_to_lower(str_trim(Gender)) == "female" ~ "Female",
+      TRUE ~ "Non-binary/other"
+),
+
+#Social media using time convert to numaric
+Daily_Hours = case_when(
+ SMTime == "Less than an Hour" ~ 0.5,
+ SMTime == "Between 1 and 2 hours" ~ 1.5,
+ SMTime == "Between 2 and 3 hours" ~ 2.5,
+ SMTime == "Between 3 and 4 hours" ~ 3.5,
+ SMTime == "Between 4 and 5 hours" ~ 4.5,
+ SMTime == "More than 5 hours" ~ 6.0,
+ TRUE ~ NA_real_
+),
+MH_Score = rowMeans(select(.,Q9,Q10,Q11,Q12,Q13,Q14,Q15,Q18,Q20),na.rm = TRUE),
+Anxiety = rowMeans(select(.,Q11,Q12,Q13),na.rm = TRUE),
+Depression = rowMeans(select(.,Q18,Q19,Q16),na.rm = TRUE),
+Sleep_Bad = Q20,
+Relationship = str_trim(Relationship),
+Occupation = str_trim(Occupation),
+Age = as.integer(Age)
+) %>%
+  filter(!is.na(Gender), !is.na(Daily_Hours), Age >= 13, Age <= 80)
+
+plat_rank <- c("TikTok","Instagram","Youtube","Facebook","Twitter","Snapchat","Discord","Reddit","Pinterest")
+top_plat <- function(x) {
+  for(p in plat_rank)
+    if (str_detect(x, fixed(p, ignore_case = TRUE))) return(p) 
+  "other"
+}
+raw <- raw %>% mutate(Top_Platform = sapply(Platfroms, top_plat))
+df <- raw
+
+#Simple liner regression
+model <- lm(MH_Score ~ Daily_Hours, data=df)
+r2 <- summary(model)$r.squared
+coefs <- coef(model)
+
+PAL <- c("#6C63FF","#FF6584","#43D9AD","#FFD166",
+              "#EF476F","#118AB2","#06D6A0","#F4A261","#E76F51")
+PLAT_COL <- c(TikTok="#69b4ff", Instagram="#E1306C", YouTube="#FF0000",
+              Facebook="#1877F2", Twitter="#1DA1F2", Snapchat="#f5c518",
+              Discord="#5865F2", Reddit="#FF4500", Pinterest="#E60023",
+              Other="#888888")
+GEN_COL  <- c(Male="#6C63FF", Female="#FF6584", `Non-binary/Other`="#43D9AD")
+OCC_COL  <- c(`University Student`="#6C63FF", `School Student`="#43D9AD",
+              `Salaried Worker`="#FFD166", Retired="#FF6584")
+
+#UI
+ui <- dashboardPage(
+  skin = "purple",
+  
+  dashboardHeader(title = "Social Media VS Mental Health"),
+  
+  dashboardSidebar(
+    sidebarMenu(
+      menuItem("Overview", tabName = "tab_overview", icon = icon("chart-pie")),
+       menuItem("Explore", tabName = "tab_explore", icon = icon("magnifying-glass")),
+      menuItem("Regreesion", tabName = "tab_regression", icon = icon("chart-line")),
+      menuItem("Occupation", tabName = "tab_occupation", icon = icon("user"))
+    )
+  ),
+  dashboardBody(
+    tabItems(
+
+#Tab1- overview
+      tabItem("tab_overview",
+              fluidRow(
+                box(title = "Most Used App-Pie chart",
+                    status="primary", solidHeader = TRUE, width = 6,
+                    plotlyOutput("app_pie", height = "300px")),
+                box(title = "Gender Distribution",
+                    status = "primary", solidHeader = TRUE, width = 6,
+                    plotlyOutput("app_gender", height = "320px" ))
+              ),
+              
+              fluidRow(
+               box(title = "Relationship Type",
+                    status="info", solidHeader = TRUE, width = 6,
+                    plotlyOutput("app_r_type", height = "290px")),
+                box(title = "Occupation situation",
+                    status = "info", solidHeader = TRUE, width = 6,
+                    plotlyOutput("app_occ_bar", height = "290px" )) 
+              )),
+      
+#tab2-explore
+tabItem("tab_explore",
+        
+        fluidRow(
+          box(title = "Filters", status = "warning",solidHeader = TRUE  , width = 3,
+              selectInput("fill_gender", "Gender", choices = c("All", unique(df$Gender))),
+              selectInput("fill_occ", "Occupation", choices = c("All", unique(df$Occupation))),
+              selectInput("fill_rel", "Relationship", choices = c("All", unique(df$Relationship))),
+              sliderInput("fill_age", "Age Range", min = 13, max = 80, value = c(13,80))),
+          box(title = "Daily SM hours vs MH distress score", status = "primary",solidHeader = TRUE  , width = 9, p ("One dot represent one respondant this SLR chart "),plotlyOutput("ex_scatter", height = "380px" )) 
+        ),
+        fluidRow(
+                box(title = "Average anxiety Score by using App",
+                    status="danger", solidHeader = TRUE, width = 6,
+                    plotlyOutput("app_ex_anx", height = "280px")),
+                box(title = "Depression on Gender and Relationship",
+                    status = "danger", solidHeader = TRUE, width = 6,
+                    plotlyOutput("app_dep_heatmap", height = "280px" )))
+        ),
+      
+#tab3-regression
+             tabItem("tab_regression",
+             fluidRow(
+                box(title = "Simple Linear Regression | y = MH Score, x = Daily SM Hours",
+                    status="success", solidHeader = TRUE, width = 8,
+                    plotlyOutput("app_reg", height = "420px")),
+                box(title = "Model summary",
+                    status="success", solidHeader = TRUE, width = 4, tableOutput("t_model"),
+                    hr(),verbatimTextOutput("text_int"))
+          
+             ),
+             fluidRow(
+               box(title = "Residuals Distribution",
+                   status = "warning",
+                   solidHeader = TRUE,
+                   width = 6,
+                   p("It should be bell-shaped."),
+                   plotlyOutput("app_residuals", height = "260px")),
+               
+               box(title = "Predict Your MH score",
+                   status = "warning",
+                   solidHeader =  TRUE,
+                   width =  6,
+                   sliderInput("predict_hrs","Enter your daily social media hours", min = 0.5, max = 6.0,value = 3, step = 0.5),
+                   br(),
+                   h3(textOutput("predict_val")),
+                   plotlyOutput("app_predict_bar",height = "130px"))
+    )
+  ),
+
+#tap4-Occupation
+ tabItem("tab_occupation",
+              fluidRow(
+                box(title = "Average of daily SM hours by occupation",
+                    status="primary", solidHeader = TRUE, width = 6,
+                    plotlyOutput("app_occ_hrs", height = "320px")),
+                box(title = "Occupation and relationship type effect to Depression",
+                    status = "danger", solidHeader = TRUE, width = 6,
+                    plotlyOutput("app_occ_rel_dep", height = "320px" ))
+                 ),
+         fluidRow(
+                box(title = "Anxiety on Occupation and Gender",
+                    status="warning", solidHeader = TRUE, width = 6,
+                    plotlyOutput("app_occ_anx_gen", height = "300px")),
+                box(title = "Occupation on Sleep issues ",
+                    status = "info", solidHeader = TRUE, width = 6, p("Average score(1 = never, 5 = Always)."),
+                    plotlyOutput("app_occ_sleep", height = "300px" ))
+               ),
+         fluidRow(
+         box(title = "SLR Per occupation - Comparing Regression Slopes ",
+                    status = "success", solidHeader = TRUE, width = 12, p("According to Occupation how much time they spend on SM and their distress"),
+                    plotlyOutput("app_occ_slr", height = "360px" ))
+             )
+          )
+  )
+ )
+)
+
+#Server part
+
+server <- function(input, output, session){
+  tp <- function(p) {
+    p %>% layout(
+      paper_bgcolor = "rgba(0,0,0,0)",
+      plot_bgcolor = "rgba(0,0,0,0)",
+      font = list(family = "Arial", size = 12),
+      legend = list(bgcolor = "rgba(0,0,0,0)"),
+      xaxis = list(gridcolor = "#e0e0e0", zerolinecolor = "#e0e0e0"),
+      yaxis = list(gridcolor = "#e0e0e0", zerolinecolor = "#e0e0e0")
+    )
+  }
+  
+  #overview
+  output$app_pie <- renderPlotly({
+    opc <- df %>% count(Top_Platform) %>% arrange(desc(n))
+    cols <- unname(PLAT_COL[opc$Top_Platform])
+    plot_ly(opc,
+            labels = ~Top_Platform,
+            values = ~n,
+            type = "pie",
+            marker = list(colors = cols, line= list(color = "#ffffff", width = 2)),textinfo = "label+percent") %>%
+      tp() %>%
+      layout(showlegend = TRUE,
+             legend = list(orientation = "h", y = -0.15))
+  })
+  output$app_gender <- renderPlotly({
+    opc <- df %>% count(Gender)
+    plot_ly(opc,
+            x = ~Gender,
+            y = ~n,
+            type = "bar",
+            marker = list( color = "#6c63ff",
+            line = list(color = "#ffffff", width = 1)),
+    text = ~n ,
+    textposition = "outside")  %>%
+    tp() %>%
+    layout(xaxis = list(title = "" ),yaxis = list(title = "Number of Respondents"))
+  })
+output$app_r_type <- renderPlotly({
+  opc <- df %>% count(Relationship)
+  plot_ly(opc,
+          labels = ~Relationship,
+          values = ~n,
+          type = "pie",
+          hole = 0.5,
+          marker = list(colors = PAL[1:4],
+                        line = list(color = "#ffffff", width = 2)),
+          textinfo = "label+percent") %>%
+    tp()
+})
+output$app_occ_bar <- renderPlotly({
+  opc <- df %>% count(Occupation) %>% arrange(n)
+  plot_ly(opc,
+          x = ~n,
+          y = ~reorder(Occupation, n),
+          type = "bar",
+          orientation = "h",
+          marker = list(color = colorRampPalette(c("#6c63FF", "#43D9AD"))(nrow(opc)),
+                        line = list(color = "#ffffff", width = 1)),
+          text = ~n,
+          textposition = "outside") %>%
+    tp() %>%
+    layout(xaxis = list(title = "count"),
+           yaxis = list(title = ""))
+})
+
+#explore
+edf <- reactive({
+  d <- df
+  if (input$fill_gender != "All") d <- filter(d, Gender == input$fill_gender)
+  if (input$fill_occ != "All") d <- filter(d, Occupation == input$fill_occ)
+  if (input$fill_rel != "All") d <- filter(d, Relationship == input$fill_rel)
+  filter(d, Age >= input$fill_age[1], Age <= input$fill_age[2])
+})
+output$ex_scatter <- renderPlotly({
+  d <- edf() 
+  if (nrow(d) < 5) return(plot_ly() %>%
+                          layout(title = "There is no enough data for current filters"))
+  m <- lm(MH_Score ~ Daily_Hours, data = d)
+  xr <- seq(min(d$Daily_Hours), max(d$Daily_Hours), length.out=120)
+  pr <- predict(m, newdata=data.frame(Daily_Hours=xr),interval="confidence")
+  plot_ly() %>%
+    add_ribbons(x=xr, ymin = pr[,"lwr"], ymax = pr[,"upr"], fillcolor="rgba(108,99,255,0.15)", 
+                line=list(width=0), name= "95% CI", showlegend=FALSE) %>%
+    add_lines(x=xr, y=pr[,"fit"],
+              line=list(color="#6C63FF", width=2.5),
+              name="Regression Line") %>%
+    add_markers(data = d, x=~Daily_Hours, y=~MH_Score,
+                color= ~Gender, colors= unname(GEN_COL),
+                marker=list(size=7, opacity=0.75),
+                text= ~paste0(
+                  "Age:",Age,
+                  "\n",Occupation,
+                  "\n",Top_Platform,
+                  "\n",Daily_Hours,
+                 "hrs MH:", round(MH_Score,2)),
+                hoverinfo="text", name=~Gender) %>%
+    tp() %>%
+    layout(xaxis=list(title="Daily Social Media Hours"),
+           yaxis=list(title="MH distress Score 1 to 5"))
+})
+ 
+output$app_ex_anx <- renderPlotly ({
+  avg <- df %>%
+    group_by(Top_Platform) %>%
+    summarise(Anxiety = round(mean(Anxiety, na.rm = TRUE),2), .groups = "drop") %>%
+    arrange(desc(Anxiety))
+  plot_ly(avg, x= ~reorder(Top_Platform, -Anxiety), y= ~Anxiety, type = "bar",
+          marker=list(color=unname(PLAT_COL[avg$Top_Platform]),
+                      line=list(color="#ffffff", width=1)),
+          text=~round(Anxiety,2), textposition="outside") %>%
+    tp() %>%
+    layout(xaxis=list(title=""),
+           yaxis=list(title="Avg Anexiety Score", range=c(0,5))
+           )
+ })
+
+output$app_dep_heatmap <- renderPlotly({
+  dp <- df %>%
+    group_by(Gender, Relationship) %>%
+    summarise(Dep=round(mean(Depression, na.rm=TRUE),2), .groups = "drop") %>%
+    tidyr::pivot_wider(names_from = Relationship, values_from = Dep, values_fill = NA)
+  
+  m <- as.matrix(dp[, -1])
+  rownames(m) <- dp$Gender
+  plot_ly(z = m, x = colnames(m), y = rownames(m),
+          type = "heatmap", colorscale=list(c(0,"#e8f5e9"),
+                                          c(0.5,"#6C63FF"),
+                                          c(1,"#FF6584")),
+          hovertemplate="Gender - %{y}<br>Relationship-%{x}<br>Depression-%{z:.2f}<extra></extra>",
+          showscale=TRUE) %>%
+    tp() %>%
+    layout(xaxis=list(title=""),
+           yaxis=list(title=""))
+
+ })
+
+
+#regression
+output$app_reg <- renderPlotly({
+  xr <- seq(0.5, 6, length.out = 200)
+  pr <- predict(model,
+                newdata = data.frame(Daily_Hours = xr),
+                interval = "confidence")
+  plot_ly() %>%
+    add_ribbons(x = xr,
+                ymin = pr[, "lwr"],
+                ymax = pr[, "upr"],
+                fillcolor = "rgba(67,217,173,0.18)",
+                line = list(width = 0),
+                name = "95% CI") %>%
+    add_markers(data = df,
+                x = ~Daily_Hours,
+                y = ~MH_Score,
+                color = ~Occupation,
+                colors = PAL, 
+                marker = list(size = 6, opacity = 0.65),
+                text = ~paste0(Occupation, "\n",
+                               Daily_Hours, "hrs -> MH",
+                               round(MH_Score,2)),
+                hoverinfo = "text",
+                name = ~Occupation) %>%
+    add_lines(x = xr,
+              y = pr[,"fit"],
+              line = list(color = "#E74C3C", width = 3),
+              name = "SLR Model") %>%
+    tp() %>%
+    layout(xaxis =list(title = "Daily Social Media Use Hours"),
+           yaxis =list(title = "MH Distress Score"),
+           legend = list(orientation = "h", y = -0.25))
+ })
+
+output$t_model <- renderTable({
+  s <- summary(model)
+  data.frame(
+    Metrix = c("Intercept B0", "Slope B1", "R-squared", "Adj R-squared", "F-statistic", "p-value", "RMSE"),
+    Value = c(round(coefs[1], 4),
+              round(coefs[2], 4),
+              round(r2, 4),
+              round(s$adj.r.squared, 4),
+              round(s$fstatistic[1], 3),
+              format(pf(s$fstatistic[1], s$fstatistic[2],
+                        s$fstatistic[3], lower.tail = FALSE),
+                     scientific = TRUE, digits = 3),
+              round(sqrt(mean(residuals(model)^2)),4))
+  )
+}, striped = TRUE, hover = TRUE, bordered = TRUE, width = "100%", align = "l")
+  
+output$text_int <- renderText({
+  paste0(
+    "For every extra hour on social media,\n",
+    "MH distress increase by", round(coefs[2],4), "points.\n\n", 
+     "This SLR model explain" ,round(r2* 100, 1),
+     "% of variation\nin MH scores across respondents."
+  )
+})
+
+output$app_residuals <- renderPlotly({
+  plot_ly(x = residuals(model),
+          type = "histogram",
+          nbinsx = 30,
+          marker = list(color = "#6C63FF",line = list(color = "#ffffff", width = 0.5))) %>%
+    tp() %>%
+    layout(xaxis = list(title = "Residual Value"),
+           yaxis = list(title = "Frequency"))
+})
+
+pred_score <- reactive(
+  round(predict(model,
+                newdata = data.frame(Daily_Hours = input$predict_hrs)),2)
+)
+output$predict_val <- renderText(
+  paste0("Predicted Score - ", pred_score(), " /5")
+)
+
+output$app_predict_bar <- renderPlotly({
+  a <- max(1, min(5, pred_score()))
+  col <- if (a < 2.5) "#43D9AD" else if (a < 3.5) "#FFD166" else "#FF6584"
+  plot_ly(x = c("Your Prediction"),
+          y = c(a),
+          type = "bar",
+          marker = list(color = col, line = list(color = "#ffffff", width = 1))) %>%
+    tp() %>%
+    layout(yaxis = list(range = c(1, 5.4), title = "Score"),
+           xaxis = list(title = ""))
+})
+
+#occupation
+
+output$app_occ_hrs <- renderPlotly({
+  avg <- df %>%
+    group_by(Occupation) %>%
+    summarise(Hrs = round(mean(Daily_Hours, na.rm = TRUE), 2), .groups = "drop") %>%
+    arrange(Hrs)
+  plot_ly(avg,
+          x = ~Hrs,
+          y = ~reorder(Occupation, Hrs),
+          type = "bar",
+          orientation = "h",
+          marker = list(color = unname(OCC_COL[avg$Occupation]),
+                        line = list(color = "#ffffff", width = 1)),
+          text = ~paste0(Hrs, "hrs"),
+          textposition = "outside") %>%
+    tp() %>%
+    layout(xaxis = list(title = "Average Daily SM Hours", range = c(0,7)),
+           yaxis = list(title = ""))
+})
+
+output$app_occ_rel_dep <- renderPlotly({
+  aor <- df %>%
+    group_by(Occupation, Relationship) %>%
+    summarise(Dep = round(mean(Depression, na.rm = TRUE),2), .groups = "drop")
+  plot_ly(aor,
+          x = ~Occupation,
+          y = ~Dep,
+          color = ~Relationship,
+          colors = PAL[1:4],
+          type = "bar",
+          text = ~round(Dep, 2),
+          textposition = "outside") %>%
+    tp() %>%
+    layout(barmode = "group",
+           xaxis = list(title = "", tickangle = -10),
+           yaxis = list(title = "Average of Depression Score",
+                        range = c(0, 5.2)),
+           legend = list(orientation = "h", y = 1.12))
+})
+
+output$app_occ_anx_gen <- renderPlotly({
+  aor <- df %>%
+    group_by(Occupation, Gender) %>%
+    summarise(Anxiety = round(mean(Anxiety, na.rm = TRUE),2), .groups = "drop")
+  plot_ly(aor,
+          x = ~Occupation,
+          y = ~Anxiety,
+          color = ~Gender,
+          colors = unname(GEN_COL),
+          type = "bar",
+          text = ~round(Anxiety, 2),
+          textposition = "outside") %>%
+    tp() %>%
+    layout(barmode = "group",
+           xaxis = list(title = "", tickangle = -10),
+           yaxis = list(title = "Average of Anxiety Score",
+                        range = c(0, 5.2)),
+           legend = list(orientation = "h", y = 1.12))
+})
+
+output$app_occ_sleep <- renderPlotly({
+  aor <- df %>%
+    group_by(Occupation) %>%
+    summarise(sleep = round(mean(Sleep_Bad, na.rm = TRUE),2), .groups = "drop")
+  aor <- aor %>% arrange(desc(sleep))
+  plot_ly(aor,
+          x = ~reorder(Occupation,-sleep),
+          y = ~sleep,
+          type = "bar",
+          marker = list(color=unname(OCC_COL[aor$Occupation]),
+                      line=list(color="#ffffff", width=1)),
+          text = ~round(sleep, 2),
+          textposition = "outside") %>%
+    tp() %>%
+     layout(xaxis = list(title = ""),
+           yaxis = list(title = "Average of Bad sleep Score",
+                        range = c(0, 5.5)))
+})
+
+output$app_occ_slr <- renderPlotly({
+  occs <- unique(df$Occupation)
+  sr <- seq(0.5, 6, length.out = 80)
+  p <- plot_ly()
+  for(ocs in occs) {
+    sub <- filter(df, Occupation == ocs)
+    if(nrow(sub) <5) next
+    m_ <- lm(MH_Score ~ Daily_Hours, data = sub)
+    pr <- predict(m_, newdata = data.frame(Daily_Hours=sr))
+    col_ <- unname(OCC_COL[ocs])
+    p <- p %>%
+      add_markers(data = sub, x=~Daily_Hours, y=~MH_Score,
+                  marker=list(color=col_, size=5, opacity=0.4),
+                  name=ocs, legendgroup=ocs, showlegend=TRUE,
+                  text= ~paste0(ocs,"\n", Daily_Hours," hrs MH: ", round(MH_Score,2)),hoverinfo="text") %>%
+      add_lines(x = sr ,y = pr,
+                line=list(color=col_, width=2.5),
+                legendgroup=ocs, showlegend=FALSE,
+                name=paste0(ocs,"fit"))
+  }
+  p %>% tp () %>%
+    layout(xaxis = list(title = "Daily SM Hours"),
+           yaxis = list(title = "MH Distress Score"),
+           legend=list(orientation="h", y=-0.2 ))
+})
+}
+shinyApp(ui = ui , server = server)
+
+```
